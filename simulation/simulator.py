@@ -55,7 +55,7 @@ def _check_collisions(agents: list[Agent]) -> list[tuple[int, int]]:
 
 def run_all(
     template_agents: list[Agent],
-    tau: float       = 3.0,
+    tau: float       = 5.0,
     dt: float        = 0.05,
     n_steps: int     = 400,
     n_samples: int   = 40,

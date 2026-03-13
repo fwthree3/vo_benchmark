@@ -49,6 +49,7 @@ def _orca_halfplane(
     ego: Agent,
     other: Agent,
     tau: float,
+    r_buffer: float = 0.03,          #  conservative buffer against slip-through
 ) -> HalfPlane | None:
     """
     Compute the ORCA half-plane for `ego` due to `other`.
@@ -66,18 +67,16 @@ def _orca_halfplane(
     """
     p_rel = other.pos - ego.pos    # vector from ego to other
     v_rel = ego.vel - other.vel    # current relative velocity
-    r_sum = ego.r + other.r
+    # r_sum = ego.r + other.r + r_buffer   # conservative buffer
+    r_sum = (ego.r + other.r) * 1.2 # conservative buffer
     dist  = float(np.linalg.norm(p_rel))
 
     # --- Already colliding ---
     if dist < r_sum:
-        # Push apart: normal points away from other
-        if dist < 1e-9:
-            n = np.array([1.0, 0.0])
-        else:
-            n = -p_rel / dist
-        # Move ego's velocity in the direction away from other
-        return HalfPlane(point=ego.vel.copy(), normal=n)
+        n = (ego.pos - other.pos) / max(dist, 1e-9)
+        penetration = r_sum - dist
+        u = n * (penetration / tau + float(np.linalg.norm(v_rel)) * 0.1)
+        return HalfPlane(point=ego.vel + 0.5 * u, normal=n)
 
     # --- Translate to truncated-VO frame ---
     # The τ-VO disk in relative velocity space has:
@@ -101,7 +100,7 @@ def _orca_halfplane(
         # --- Check cone side ---
         # Cone axis direction and half-angle
         axis        = p_rel / dist
-        half_angle  = float(np.arcsin(min(r_sum / dist, 1.0)))
+        half_angle  = float(np.arcsin(min(r_sum / dist, 1.0 - 1e-9)))   # [Fix 2]
 
         axis_angle  = float(np.arctan2(axis[1], axis[0]))
         w_angle     = float(np.arctan2(w[1], w[0]))
@@ -125,28 +124,13 @@ def _orca_halfplane(
         proj     = float(np.dot(w, side_dir))
 
         if proj <= 0:
-            # Behind the apex → push forward along axis
             n = axis.copy()
             u = (r_vo - w_norm) * (w / (w_norm + 1e-9))
         else:
-            # Project w onto the side and push perpendicular to it
-            w_proj = proj * side_dir
-            w_perp = w - w_proj
-            perp_norm = float(np.linalg.norm(w_perp))
-
-            # Normal is perpendicular to the side ray, pointing outward
-            # Outward normal from the side ray = rotate side_dir by ±90°
-            if delta_angle >= 0:
-                n = np.array([-side_dir[1], side_dir[0]])   # left normal
-            else:
-                n = np.array([ side_dir[1], -side_dir[0]])  # right normal
-
-            u = n * (perp_norm if perp_norm > 1e-9 else 0.0)
-            u = -w_perp   # push w out perpendicular to the side
-
+            w_perp = w - proj * side_dir
+            u = -w_perp                  
             if np.linalg.norm(u) < 1e-9:
                 return None
-
             n = u / np.linalg.norm(u)
 
     # --- Build ORCA half-plane in absolute velocity space ---

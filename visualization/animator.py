@@ -62,7 +62,8 @@ def _draw_cone_world(ax, poly, origin, scale, color, alpha=0.30):
 def _draw_orca_world(ax, ego: Agent, others: list[Agent],
                      tau: float, origin: np.ndarray,
                      scale: float, v_max: float,
-                     xmin, xmax, ymin, ymax):
+                     xmin, xmax, ymin, ymax,
+                     colours: list):                 
     """
     Draw ORCA half-plane for each neighbour:
       - Solid boundary line
@@ -78,7 +79,7 @@ def _draw_orca_world(ax, ego: Agent, others: list[Agent],
     ])
 
     for k, hp in enumerate(hps):
-        colour  = CONE_COLORS[k % len(CONE_COLORS)]
+        colour  = colours[k % len(colours)]              
         tangent = np.array([-hp.normal[1], hp.normal[0]])
         centre  = origin + hp.point * scale
 
@@ -165,6 +166,9 @@ def animate(
     # Pre-build trajectory arrays (n_frames, n_agents, 2)
     traj = {m: np.array([s.positions for s in results[m].steps]) for m in METHODS}
 
+    other_ids    = [ag.agent_id for ag in template_agents if ag.agent_id != 0]
+    other_colors = [AGENT_COLORS[i] for i in other_ids]
+
     def update(frame):
         for ax in axes_flat:
             ax.cla()
@@ -197,7 +201,7 @@ def animate(
                     if cone is not None and 'poly' in cone:
                         _draw_cone_world(ax, cone['poly'], ego_pos,
                                          cone_scale,
-                                         CONE_COLORS[k % len(CONE_COLORS)])
+                                         other_colors[k % len(other_colors)])
             else:
                 tmp = [
                     Agent(agent_id=i,
@@ -212,7 +216,8 @@ def animate(
                 _draw_orca_world(ax, tmp[0],
                                  [tmp[j] for j in range(n_agents) if j != 0],
                                  tau, ego_pos, cone_scale, v_max,
-                                 xmin, xmax, ymin, ymax)
+                                 xmin, xmax, ymin, ymax,
+                                 other_colors)
 
             # ---- Trajectories ----------------------------------------- #
             for i in range(n_agents):
@@ -279,7 +284,7 @@ def animate(
             other_ids = [ag.agent_id for ag in template_agents if ag.agent_id != 0]
             label_word = 'half-plane' if method == 'orca' else 'VO cone'
             handles = [
-                mpatches.Patch(color=CONE_COLORS[k % len(CONE_COLORS)],
+                mpatches.Patch(color=other_colors[k % len(other_colors)],
                                alpha=0.6,
                                label=f'Agent {other_ids[k]} {label_word}')
                 for k in range(len(other_ids))
