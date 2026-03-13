@@ -1,5 +1,5 @@
 scenario:    circular
-n_agents:    8
+n_agents:    3
 radius:      5.0        # circle placement radius [m]
 v_pref:      1.0        # preferred speed [m/s]
 r:           0.5        # agent radius [m]  — used for BOTH collision detection AND drawing
