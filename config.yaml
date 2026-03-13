@@ -1,0 +1,14 @@
+scenario:    circular
+n_agents:    4
+radius:      5.0        # circle placement radius [m]
+v_pref:      1.0        # preferred speed [m/s]
+r:           0.5        # agent radius [m]  — used for BOTH collision detection AND drawing
+tau:         3.0        # time horizon [s]
+dt:          0.05
+n_steps:     400
+n_samples:   40
+interval_ms: 60
+cone_scale:  0.9        # vel-space [m/s] -> world [m] scale for forbidden region overlay
+save_path:   null
+seed:        0
+asymmetry:   0.15       # angular jitter [rad] to break circular symmetry
