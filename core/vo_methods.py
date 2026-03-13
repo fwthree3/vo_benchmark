@@ -56,6 +56,27 @@ def _time_to_collision(
     valid = [t for t in (t1, t2) if t > 1e-6]
     return float(min(valid)) if valid else np.inf
 
+def _time_to_collision_batch(
+    v_rels: np.ndarray,   # (K, 2)
+    p_rel:  np.ndarray,   # (2,)
+    r_sum:  float,
+) -> np.ndarray:
+    """Vectorised TTC for K candidate velocities. Returns (K,) array."""
+    a = np.einsum('ki,ki->k', v_rels, v_rels)           # (K,)
+    b = -2.0 * (v_rels @ p_rel)                          # (K,)
+    c = float(np.dot(p_rel, p_rel)) - r_sum ** 2
+
+    disc = b ** 2 - 4.0 * a * c                         # (K,)
+    tc   = np.full(len(v_rels), np.inf)
+
+    valid = (disc >= 0) & (a > 1e-12)
+    sq    = np.where(valid, np.sqrt(np.maximum(disc, 0.0)), 0.0)
+    t1    = np.where(valid, (-b - sq) / (2.0 * a), np.inf)
+    t2    = np.where(valid, (-b + sq) / (2.0 * a), np.inf)
+    t1    = np.where(t1 > 1e-6, t1, np.inf)
+    t2    = np.where(t2 > 1e-6, t2, np.inf)
+    tc    = np.minimum(t1, t2)
+    return tc
 
 def in_vo(
     v_a: np.ndarray,
@@ -259,54 +280,48 @@ def _candidate_velocities(n: int, v_max: float) -> np.ndarray:
 def select_velocity(
     ego: Agent,
     others: list[Agent],
-    method: str,           # 'vo' | 'tau_vo' | 'rvo'
+    method: str,
     tau: float,
     n_samples: int = 40,
 ) -> np.ndarray:
-    """
-    Choose new velocity for `ego` using the given method.
-
-    Strategy
-    --------
-    1. Sample N×N candidate velocities inside the speed disk.
-    2. Label each candidate as forbidden (inside any VO cone) or free.
-    3. Among free candidates, pick the one closest to v_pref direction.
-    4. If all are forbidden, pick the candidate that maximises the minimum
-       time-to-collision (least-bad option).
-    """
     v_pref_vec = ego.pref_vel()
-    candidates = _candidate_velocities(n_samples, ego.max_speed)
+    candidates = _candidate_velocities(n_samples, ego.max_speed)  # (K, 2)
 
-    # Membership test per candidate
-    def is_forbidden(v_cand):
-        for other in others:
-            if method == 'vo':
-                if in_vo(v_cand, ego, other):
-                    return True
-            elif method == 'tau_vo':
-                if in_tau_vo(v_cand, ego, other, tau):
-                    return True
-            else:  # rvo
-                if in_rvo(v_cand, ego, other, tau):
-                    return True
-        return False
+    forbidden = np.zeros(len(candidates), dtype=bool)
 
-    free  = [v for v in candidates if not is_forbidden(v)]
+    for other in others:
+        p_rel = other.pos - ego.pos
+        r_sum = ego.r + other.r
 
-    if free:
-        # Closest to v_pref among free candidates
-        free_arr = np.array(free)
+        if method == 'vo':
+            v_rels = candidates - other.vel          # (K, 2)
+            tc     = _time_to_collision_batch(v_rels, p_rel, r_sum)
+            forbidden |= tc < np.inf
+
+        elif method == 'tau_vo':
+            v_rels = candidates - other.vel
+            tc     = _time_to_collision_batch(v_rels, p_rel, r_sum)
+            forbidden |= tc <= tau
+
+        else:  # rvo
+            v_mid  = (ego.vel + other.vel) / 2.0
+            v_rels = candidates - v_mid
+            tc     = _time_to_collision_batch(v_rels, p_rel, r_sum)
+            forbidden |= tc <= tau
+
+    free_mask = ~forbidden
+    if free_mask.any():
+        free_arr = candidates[free_mask]
         dists    = np.linalg.norm(free_arr - v_pref_vec, axis=1)
-        return clip_speed(free_arr[int(np.argmin(dists))], ego.max_speed)
+        return clip_speed(free_arr[np.argmin(dists)], ego.max_speed)
 
-    # All forbidden: pick candidate maximising minimum tc across all neighbours
-    def min_tc(v_cand):
-        tcs = []
-        for other in others:
-            p_rel = other.pos - ego.pos
-            v_rel = v_cand - other.vel
-            tcs.append(_time_to_collision(v_rel, p_rel, ego.r + other.r))
-        return min(tcs) if tcs else np.inf
+    # All forbidden: maximise minimum TTC across neighbours
+    min_tc = np.full(len(candidates), np.inf)
+    for other in others:
+        p_rel  = other.pos - ego.pos
+        r_sum  = ego.r + other.r
+        v_rels = candidates - other.vel
+        tc     = _time_to_collision_batch(v_rels, p_rel, r_sum)
+        min_tc = np.minimum(min_tc, tc)
 
-    best = max(candidates, key=min_tc)
-    return clip_speed(best, ego.max_speed)
+    return clip_speed(candidates[np.argmax(min_tc)], ego.max_speed)
